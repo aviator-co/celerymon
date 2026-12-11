@@ -138,6 +138,8 @@ left the in-flight cache:
   counted here.
 * `revoked_pre_start` — `task-revoked` event arrived for an entry that never
   transitioned to `task-started`.
+* `succeeded_pre_start` — `task-succeeded` event arrived for an entry whose
+  `task-started` event never reached celerymon.
 * `expired` — the producer-set `expires` timestamp on the task passed.
 * `ttl` — the entry exceeded `--in-flight-ttl-sec`. Use this counter to alarm
   on stuck queues; the `celerymon_events_oldest_queued_task_age_seconds`
