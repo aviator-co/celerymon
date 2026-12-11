@@ -18,6 +18,7 @@ _WORKER_HEARTBEAT_TTL_SEC = 120
 _PRUNE_INTERVAL_SEC = 30
 _ORPHAN_STARTED_TTL_SEC = 10
 _ORPHAN_STARTED_CACHE_SIZE = 10_000
+_STARTED_CACHE_SIZE = 10_000
 
 
 def _normalize_buckets(buckets: Sequence[float | str]) -> list[float]:
@@ -159,6 +160,7 @@ class EventWatcher:
         # the later task-sent creates an in-flight entry nothing pops, leaking to
         # TTL.
         self._orphan_started: OrderedDict[str, float] = OrderedDict()
+        self._started_ts: OrderedDict[str, float] = OrderedDict()
 
         self.upper_bounds = _normalize_buckets(buckets)
         self.queue_wait_upper_bounds = _normalize_buckets(queue_wait_buckets)
@@ -209,13 +211,28 @@ class EventWatcher:
             if self._in_flight.pop(uuid, None) is not None:
                 self._eviction_counts["revoked_pre_start"] += 1
 
+        if event_name == "task-retried":
+            self._started_ts.pop(uuid, None)
+
         if event_name == "task-succeeded":
-            self._record_task_runtime(task_name, "success", event)
+            if (
+                self._started_ts.pop(uuid, None) is None
+                and self._in_flight.pop(uuid, None) is not None
+            ):
+                self._eviction_counts["succeeded_pre_start"] += 1
+            self._record_task_runtime(task_name, "success", event.get("runtime"))
 
         if event_name == "task-failed":
             if self._in_flight.pop(uuid, None) is not None:
                 self._eviction_counts["failed_pre_start"] += 1
-            self._record_task_runtime(task_name, "failed", event)
+            started_ts = self._started_ts.pop(uuid, None)
+            failed_ts = event.get("timestamp")
+            runtime_sec = (
+                float(failed_ts) - started_ts
+                if started_ts is not None and failed_ts is not None
+                else None
+            )
+            self._record_task_runtime(task_name, "failed", runtime_sec)
 
     def record_task_name(self, uuid: str, name: str) -> None:
         with self._task_names_by_uuid_lock:
@@ -254,15 +271,13 @@ class EventWatcher:
         self,
         task_name: str,
         result: str,
-        event: dict[str, Any],
+        runtime_sec: float | None,
     ) -> None:
-        # Celery sets `runtime` (seconds) on task-succeeded consistently, and on
-        # task-failed when the task actually ran. Defensive `.get()` handles
-        # failure modes where the task never executed.
-        runtime_sec = event.get("runtime")
-        if runtime_sec is None:
+        # Celery puts `runtime` only on task-succeeded, so a failure's runtime is
+        # timed from its task-started event and is unknown if that never arrived.
+        if runtime_sec is None or runtime_sec < 0:
             logger.debug(
-                "task event missing runtime field; task_name=%s result=%s",
+                "task runtime unknown; task_name=%s result=%s",
                 task_name,
                 result,
             )
@@ -314,6 +329,11 @@ class EventWatcher:
         if started_ts is None:
             return
         started_ts_f = float(started_ts)
+
+        self._started_ts.pop(uuid, None)
+        self._started_ts[uuid] = started_ts_f
+        while len(self._started_ts) > _STARTED_CACHE_SIZE:
+            self._started_ts.popitem(last=False)
 
         entry = self._in_flight.pop(uuid, None)
         if entry is None:

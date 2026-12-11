@@ -228,7 +228,9 @@ def event_metrics(watcher: EventWatcher) -> list[prometheus_client.Metric]:
             "failed_pre_start: task-failed arrived for an entry that never "
             "reached task-started (does not count tasks that started and then "
             "failed). revoked_pre_start: task-revoked arrived for an entry that "
-            "never reached task-started. expired: producer-set expires "
+            "never reached task-started. succeeded_pre_start: task-succeeded "
+            "arrived for an entry whose task-started never reached celerymon. "
+            "expired: producer-set expires "
             "timestamp passed. ttl: entry exceeded --in-flight-ttl-sec."
         ),
         labels=["reason"],
