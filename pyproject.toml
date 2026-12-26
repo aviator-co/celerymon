@@ -8,7 +8,7 @@ authors = [
 ]
 dependencies = [
     "celery[redis]>=5.7.0",
-    "prometheus-client>=0.26.0",
+    "prometheus-client>=0.27.0",
 ]
 readme = "README.md"
 license = "MIT"
